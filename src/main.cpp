@@ -13,6 +13,7 @@
 #include "task_optimize.h"
 #include "collect_data.h"
 #include "task_telegram.h"
+#include "vercel_telemetry.h"
 //#define COLLECT_DATA_ONLY
 
 void setup()
@@ -27,6 +28,7 @@ void setup()
 
   xTaskCreate(led_blinky, "Task LED Blink", 2048, NULL, 2, NULL);
   xTaskCreate(neo_blinky, "Task NEO Blink", 2048, NULL, 2, NULL);
+  startVercelTelemetry();
   xTaskCreate(temp_humi_monitor, "Task TEMP HUMI Monitor", 4096, NULL, 2, NULL);
   xTaskCreate(coreiot_task, "CoreIOT Task" ,4096  ,NULL  ,2 , NULL);
   // xTaskCreate(Task_Toogle_BOOT, "Task_Toogle_BOOT", 4096, NULL, 2, NULL);

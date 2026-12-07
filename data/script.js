@@ -59,7 +59,7 @@ function onNeopixelModeChange() {
 window.onNeopixelModeChange = onNeopixelModeChange;
 
 // ==================== NEOPIXEL APPLY BUTTON ====================
-document.getElementById('applyNeopixelSettings').onclick = function() {
+document.getElementById('applyNeopixelSettings')?.addEventListener('click', function() {
     const mode = document.getElementById('neopixelMode').value;
     let payload = { page: "neopixel", mode: mode };
     // Helper: convert hex to RGB array
@@ -129,52 +129,62 @@ document.getElementById('applyNeopixelSettings').onclick = function() {
         };
     }
     console.log("NeoPixel gửi:", JSON.stringify(payload)); // In ra để debug
-    Send_Data(JSON.stringify(payload));
-    alert("Đã gửi cấu hình NeoPixel!");
-};
+    if (Send_Data(JSON.stringify(payload))) {
+        alert("Đã gửi cấu hình NeoPixel!");
+    }
+});
 // ==================== WEBSOCKET ====================
-var gateway = `ws://${window.location.hostname}/ws`;
-var websocket;
+const startCloudTelemetry = window.startYoloCloudTelemetry;
+const gateway = `ws://${window.location.host}/ws`;
+let websocket;
+let connectionTimeout;
 
 window.addEventListener('load', onLoad);
 
-function onLoad(event) {
-    loadRelaysFromStorage();
-    initWebSocket();
+function onLoad() {
     initCharts();
-    loadRelaysFromStorage() 
-    renderRelays(); // <-- Đảm bảo hiển thị lại danh sách relay
-}
-
-function onOpen(event) {
-    console.log('Connection opened');
-    updateConnectionStatus(true);
-}
-
-function onClose(event) {
-    console.log('Connection closed');
-    setTimeout(initWebSocket, 2000);
+    if (startCloudTelemetry) {
+        startCloudTelemetry(showCloudTelemetry);
+        return;
+    }
+    loadRelaysFromStorage();
+    renderRelays();
+    initWebSocket();
 }
 
 function initWebSocket() {
-    console.log('Trying to open a WebSocket connection…');
-    websocket = new WebSocket(gateway);
-    websocket.onopen = onOpen;
-    websocket.onclose = onClose;
-    websocket.onmessage = onMessage;
+    let socket;
+    try {
+        socket = new WebSocket(gateway);
+    } catch (error) {
+        console.warn('Không mở được kết nối ESP32:', error.name);
+        return;
+    }
+    websocket = socket;
+    socket.onopen = () => {
+        if (socket !== websocket) return;
+        resetConnectionTimer();
+    };
+    socket.onmessage = event => {
+        if (socket === websocket) onMessage(event);
+    };
+    socket.onclose = () => {
+        if (socket !== websocket) return;
+        websocket = undefined;
+        clearTimeout(connectionTimeout);
+        updateConnectionStatus(false);
+        setTimeout(initWebSocket, 2000);
+    };
 }
 
 function Send_Data(data) {
     if (websocket && websocket.readyState === WebSocket.OPEN) {
         websocket.send(data);
-        console.log("Gửi:", data);
-    } else {
-        console.warn("WebSocket chưa sẵn sàng!");
-        alert("WebSocket chưa kết nối!");
+        return true;
     }
+    alert("WebSocket chưa kết nối!");
+    return false;
 }
-
-let connectionTimeout;
 
 function updateConnectionStatus(isOnline) {
     const badge = document.getElementById('connBadge');
@@ -219,81 +229,78 @@ function round2(value) {
 function onMessage(event) {
     console.log("Nhận:", event.data);
     try {
+        const data = JSON.parse(event.data);
         resetConnectionTimer();
-        var data = JSON.parse(event.data);
-        if(data.type === "device") { refreshRelayUI(data.value); }
-        
-        if (data.type === "sensor_data") {
-            // Cập nhật số liệu và tìm Min/Max
-            if(data.temperature !== undefined) {
-                const tempVal = round2(data.temperature);
-                if(tempVal < minTemp) minTemp = tempVal;
-                if(tempVal > maxTemp) maxTemp = tempVal;
+        renderDashboardMessage(data);
+    } catch (error) {
+        console.warn("Dữ liệu WebSocket không hợp lệ:", error.message);
+    }
+}
 
-                document.getElementById("min_temp").innerText = Number(minTemp).toFixed(2);
-                document.getElementById("max_temp").innerText = Number(maxTemp).toFixed(2);
-                document.getElementById("rt_temp").innerText = tempVal.toFixed(2) + "°C";
-                updateChart(chartTemp, tempVal);
-            }
+function showCloudTelemetry(sample) {
+    updateConnectionStatus(Boolean(sample));
+    if (sample) renderDashboardMessage(sample);
+}
 
-            if(data.humidity !== undefined) {
-                // [FIX] làm tròn humi 2 số thập phân
-                const humiVal = round2(data.humidity);
+function renderDashboardMessage(data) {
+    if(data.type === "device") { refreshRelayUI(data.value); }
 
-                if(humiVal < minHumi) minHumi = humiVal;
-                if(humiVal > maxHumi) maxHumi = humiVal;
+    if (data.type === "sensor_data") {
+        // Cập nhật số liệu và tìm Min/Max
+        if(data.temperature !== undefined) {
+            const tempVal = round2(data.temperature);
+            if(tempVal < minTemp) minTemp = tempVal;
+            if(tempVal > maxTemp) maxTemp = tempVal;
 
-                // [FIX] hiển thị humi/min/max với đúng 2 số thập phân
-                document.getElementById("min_humi").innerText = Number(minHumi).toFixed(2);
-                document.getElementById("max_humi").innerText = Number(maxHumi).toFixed(2);
-                document.getElementById("rt_humi").innerText = humiVal.toFixed(2) + "%";
+            document.getElementById("min_temp").innerText = Number(minTemp).toFixed(2);
+            document.getElementById("max_temp").innerText = Number(maxTemp).toFixed(2);
+            document.getElementById("rt_temp").innerText = tempVal.toFixed(2) + "°C";
+            updateChart(chartTemp, tempVal);
+        }
 
-                updateChart(chartHumi, humiVal);
-            }
+        if(data.humidity !== undefined) {
+            // [FIX] làm tròn humi 2 số thập phân
+            const humiVal = round2(data.humidity);
 
-            if(data.smokeValue !== undefined) {
-                if(data.smokeValue < minGas) minGas = data.smokeValue;
-                if(data.smokeValue > maxGas) maxGas = data.smokeValue;
-                document.getElementById("min_gas").innerText = minGas;
-                document.getElementById("max_gas").innerText = maxGas;
-                document.getElementById("rt_gas").innerText = data.smokeValue;
-                updateChart(chartGas, data.smokeValue);
-            }
+            if(humiVal < minHumi) minHumi = humiVal;
+            if(humiVal > maxHumi) maxHumi = humiVal;
 
-            // Cập nhật số liệu nhỏ trên góc phải đồ thị
-            // [FIX] temp/humi hiển thị 2 số thập phân
-            if(data.temperature !== undefined) document.getElementById("rt_temp").innerText = round2(data.temperature).toFixed(2) + "°C";
-            if(data.humidity !== undefined) document.getElementById("rt_humi").innerText = round2(data.humidity).toFixed(2) + "%";
-            if(data.smokeValue !== undefined) document.getElementById("rt_gas").innerText = data.smokeValue;
+            // [FIX] hiển thị humi/min/max với đúng 2 số thập phân
+            document.getElementById("min_humi").innerText = Number(minHumi).toFixed(2);
+            document.getElementById("max_humi").innerText = Number(maxHumi).toFixed(2);
+            document.getElementById("rt_humi").innerText = humiVal.toFixed(2) + "%";
 
-            // Cập nhật đồ thị chạy ngang
-            // [FIX] chart temp/humi dùng giá trị đã làm tròn 2 số thập phân
-            if(data.temperature !== undefined) updateChart(chartTemp, round2(data.temperature));
-            if(data.humidity !== undefined) updateChart(chartHumi, round2(data.humidity));
-            if(data.smokeValue !== undefined) updateChart(chartGas, data.smokeValue);
+            updateChart(chartHumi, humiVal);
+        }
 
-            // Cập nhật thẻ Trạng thái AI
-            if (typeof data.result !== 'undefined') {
-                let badge = document.getElementById("statusBadge");
-                badge.style.background = ""; 
-                badge.style.color = "";
-                if (data.result == 0) { 
-                    badge.className = "status-badge safe";
-                    badge.innerHTML = `<i class="fa-solid fa-circle-check"></i> <span>NORMAL</span>`;
-                } else if (data.result == 1) { 
-                    badge.className = "status-badge warn";
-                    badge.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> <span>GAS LEAK</span>`;
-                } else if (data.result == 2) { 
-                    badge.className = "status-badge danger";
-                    badge.innerHTML = `<i class="fa-solid fa-fire"></i> <span>BURN</span>`;
-                } else {
-                    badge.className = "status-badge unknown";
-                    badge.innerHTML = `<i class="fa-solid fa-circle-question"></i> <span>UNKNOWN</span>`;
-                }
+        if(data.smokeValue !== undefined) {
+            if(data.smokeValue < minGas) minGas = data.smokeValue;
+            if(data.smokeValue > maxGas) maxGas = data.smokeValue;
+            document.getElementById("min_gas").innerText = minGas;
+            document.getElementById("max_gas").innerText = maxGas;
+            document.getElementById("rt_gas").innerText = data.smokeValue;
+            updateChart(chartGas, data.smokeValue);
+        }
+
+        // Cập nhật thẻ Trạng thái AI
+        if (typeof data.result !== 'undefined') {
+            let badge = document.getElementById("statusBadge");
+            badge.style.background = "";
+            badge.style.color = "";
+            if (data.result == 0) {
+                badge.className = "status-badge safe";
+                badge.innerHTML = `<i class="fa-solid fa-circle-check"></i> <span>NORMAL</span>`;
+            } else if (data.result == 1) {
+                badge.className = "status-badge warn";
+                badge.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> <span>GAS LEAK</span>`;
+            } else if (data.result == 2) {
+                badge.className = "status-badge danger";
+                badge.innerHTML = `<i class="fa-solid fa-fire"></i> <span>BURN</span>`;
+            } else {
+                badge.className = "status-badge unknown";
+                badge.innerHTML = `<i class="fa-solid fa-circle-question"></i> <span>UNKNOWN</span>`;
             }
         }
-    } catch (e) {
-        console.warn("Không phải JSON hợp lệ:", event.data);
     }
 }
 
@@ -302,6 +309,7 @@ let chartTemp, chartHumi, chartGas;
 const maxDataPoints = 30; // Giữ 30 điểm trên đồ thị
 
 function initCharts() {
+    if (typeof Chart !== 'function') return;
     const commonOptions = {
         responsive: true, maintainAspectRatio: false, animation: false,
         plugins: { legend: { display: false }, tooltip: { enabled: false } },
@@ -355,6 +363,7 @@ function initCharts() {
 }
 
 function updateChart(chart, newData) {
+    if (!chart) return;
     const timeNow = new Date().toLocaleTimeString();
     chart.data.labels.push(timeNow);
     chart.data.datasets[0].data.push(newData);
@@ -371,8 +380,10 @@ let relayList = [];
 let deleteTarget = null;
 
 function showSection(id, event) {
+    const section = document.getElementById(id);
+    if (!section) return;
     document.querySelectorAll('.section').forEach(sec => sec.style.display = 'none');
-    document.getElementById(id).style.display = id === 'settings' ? 'flex' : 'block';
+    section.style.display = id === 'settings' ? 'flex' : 'block';
     document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
     event.currentTarget.classList.add('active');
 }
@@ -413,20 +424,22 @@ function renderRelays() {
 }
 function toggleRelay(id) {
     const relay = relayList.find(r => r.id === id);
-    if (relay) {
-        relay.state = !relay.state;
-        saveRelaysToStorage();
-        const relayJSON = JSON.stringify({
-            page: "device",
-            value: {
-                name: relay.name,
-                status: relay.state ? "ON" : "OFF",
-                gpio: relay.gpio
-            }
-        });
-        Send_Data(relayJSON);
-        renderRelays();
-    }
+    if (!relay) return;
+
+    const nextState = !relay.state;
+    const relayJSON = JSON.stringify({
+        page: "device",
+        value: {
+            name: relay.name,
+            status: nextState ? "ON" : "OFF",
+            gpio: relay.gpio
+        }
+    });
+    if (!Send_Data(relayJSON)) return;
+
+    relay.state = nextState;
+    saveRelaysToStorage();
+    renderRelays();
 }
 
 function refreshRelayUI(update) {
@@ -454,7 +467,7 @@ function confirmDelete() {
 
 
 // ==================== SETTINGS FORM (BỔ SUNG) ====================
-document.getElementById("settingsForm").addEventListener("submit", function (e) {
+document.getElementById("settingsForm")?.addEventListener("submit", function (e) {
     e.preventDefault();
 
     const ssid = document.getElementById("ssid").value.trim();
@@ -478,8 +491,9 @@ document.getElementById("settingsForm").addEventListener("submit", function (e) 
         }
     });
 
-    Send_Data(settingsJSON);
-    alert("Cấu hình đã được gửi đến thiết bị!");
+    if (Send_Data(settingsJSON)) {
+        alert("Cấu hình đã được gửi đến thiết bị!");
+    }
 });
 
 // Lưu danh sách relay vào localStorage

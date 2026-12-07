@@ -1,4 +1,5 @@
 #include "temp_humi_monitor.h"
+#include "vercel_telemetry.h"
 DHT20 dht20;
 // Set the LCD I2C address to 0x27 for a 16 column and 2 row.
 LiquidCrystal_I2C lcd(0x27,16,2);
@@ -67,6 +68,7 @@ void temp_humi_monitor(void *pvParameters){
         sensorData.humidity = humidity;
         sensorData.smoke = smokeValue;
         sensorData.status = stable_status; // 0: normal, 1: leak, 2: fire
+        queueVercelTelemetry(sensorData);
         if (xQueueSend(xQueueSensorDataNeoPixel, &sensorData, 0) != pdPASS) {
 #ifdef PRINT_QUEUE_STATUS
             Serial.println("Queue Sensor Data NeoPixel full");
